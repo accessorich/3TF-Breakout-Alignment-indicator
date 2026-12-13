@@ -1,9 +1,14 @@
 //@version=5
-indicator("3TF Breakout Alignment (W D H4)", overlay=true, max_bars_back=100)
+indicator("MTF Alignment", overlay=true, max_bars_back=100)
 
-// +1 if THIS candle is a bullish breakout, -1 if bearish, 0 if none
+showLevel  = input.bool(true, "Show broken level line")
+showStatus = input.bool(true, "Show status row (X of 3)")
+
+// Returns [breakout (+1/-1/0), broken level, candles back to where the level formed]
 brkCalc() =>
     int brk = 0
+    float outLvl = na
+    int outK = 0
     if close > open
         for k = 2 to 40
             if close[k] > open[k] and close[k-1] < open[k-1]
@@ -16,6 +21,8 @@ brkCalc() =>
                             break
                     if ok
                         brk := 1
+                        outLvl := lvl
+                        outK := k
                         break
     if brk == 0 and close < open
         for k = 2 to 40
@@ -29,26 +36,32 @@ brkCalc() =>
                             break
                     if ok
                         brk := -1
+                        outLvl := lvl
+                        outK := k
                         break
-    brk
+    [brk, outLvl, outK]
 
 // Trend from the last CLOSED candle only (the [1] drops the live candle)
 trendClosed() =>
-    b = brkCalc()
+    [b, bl, bk] = brkCalc()
     var int t = 0
     if b != 0
         t := b
     t[1]
 
-// One pointer, only when the candle has closed
-bC = brkCalc()
+// One pointer and one level line, only when the candle has closed
+[bC, bLvl, bK] = brkCalc()
 var label lbl = na
-if barstate.isconfirmed and bC == 1
+var line  lvlLine = na
+if barstate.isconfirmed and bC != 0
     label.delete(lbl)
-    lbl := label.new(bar_index, low, "", style=label.style_label_up, color=color.green, size=size.small)
-if barstate.isconfirmed and bC == -1
-    label.delete(lbl)
-    lbl := label.new(bar_index, high, "", style=label.style_label_down, color=color.red, size=size.small)
+    line.delete(lvlLine)
+    if bC == 1
+        lbl := label.new(bar_index, low, "", style=label.style_label_up, color=color.green, size=size.small)
+    else
+        lbl := label.new(bar_index, high, "", style=label.style_label_down, color=color.red, size=size.small)
+    if showLevel
+        lvlLine := line.new(bar_index - bK, bLvl, bar_index + 3, bLvl, color=(bC == 1 ? color.green : color.red), style=line.style_dotted, width=1)
 
 w = request.security(syminfo.tickerid, "W",   trendClosed(), lookahead=barmerge.lookahead_on)
 d = request.security(syminfo.tickerid, "D",   trendClosed(), lookahead=barmerge.lookahead_on)
@@ -58,6 +71,13 @@ buyAlign  = w == 1  and d == 1  and h == 1
 sellAlign = w == -1 and d == -1 and h == -1
 buyNew  = buyAlign  and not buyAlign[1]
 sellNew = sellAlign and not sellAlign[1]
+
+// Count how many timeframes agree
+upCount   = (w == 1 ? 1 : 0)  + (d == 1 ? 1 : 0)  + (h == 1 ? 1 : 0)
+downCount = (w == -1 ? 1 : 0) + (d == -1 ? 1 : 0) + (h == -1 ? 1 : 0)
+
+statusText = upCount == 3 ? "FULL BUY" : downCount == 3 ? "FULL SELL" : upCount == 2 ? "2 of 3 UP" : downCount == 2 ? "2 of 3 DOWN" : "No alignment"
+statusBg   = upCount == 3 ? color.green : downCount == 3 ? color.red : (upCount == 2 or downCount == 2) ? color.orange : color.gray
 
 // Alignment table
 posOpt  = input.string("Top Left", "Table position", options=["Top Left", "Top Right", "Bottom Left", "Bottom Right", "Middle Left", "Middle Right"])
@@ -76,7 +96,10 @@ tsize = switch sizeOpt
     "Large"  => size.large
     => size.huge
 
-var t = table.new(tpos, 3, 2, border_width=2, border_color=color.white)
+var t = table.new(tpos, 3, 3, border_width=2, border_color=color.white)
+if barstate.isfirst
+    table.merge_cells(t, 0, 2, 2, 2)
+
 arrow(x) => x == 1 ? "↑" : x == -1 ? "↓" : "-"
 bg(x) => x == 1 ? color.green : x == -1 ? color.red : color.gray
 
@@ -86,6 +109,7 @@ table.cell(t, 2, 0, "H4", text_color=color.white, text_size=tsize, bgcolor=color
 table.cell(t, 0, 1, arrow(w), text_color=color.white, text_size=tsize, bgcolor=bg(w))
 table.cell(t, 1, 1, arrow(d), text_color=color.white, text_size=tsize, bgcolor=bg(d))
 table.cell(t, 2, 1, arrow(h), text_color=color.white, text_size=tsize, bgcolor=bg(h))
+table.cell(t, 0, 2, showStatus ? statusText : "", text_color=color.white, text_size=tsize, bgcolor=showStatus ? statusBg : na)
 
 alertcondition(buyNew,  "Full BUY alignment",  "{{ticker}} W D H4 all UP")
 alertcondition(sellNew, "Full SELL alignment", "{{ticker}} W D H4 all DOWN")
